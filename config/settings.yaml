@@ -54,10 +54,17 @@ model:
       add_lags: 3
       regularization: 1.0
       class_balanced: true
+      # Must match Nowcaster.DEFAULT_PROBIT_CONFIG: the walk-forward panel
+      # behind every published number is built with that default, while the
+      # CLI and the hub publisher read this list.
       extra_features:
         - CFNAI
         - T10Y2Y
         - BAA10Y
+        - TERM_SPREAD
+        - CREDIT_SPREAD
+        - BAMLH0A0HYM2
+        - PERMIT
 
 allocation:
   regime_conditional_weights:

@@ -61,8 +61,7 @@ def align_mixed_frequency(
     # (the Kalman filter, shift, diff, iloc[-1] as "latest") assumes time
     # order.
     panel = pd.concat(frames, axis=1, sort=True)
-    panel.sort_index(inplace=True)
-    return panel
+    return panel.sort_index()
 
 
 def _to_monthly(

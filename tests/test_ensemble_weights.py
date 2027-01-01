@@ -39,6 +39,28 @@ def test_config_and_code_defaults_agree(config_weights):
     )
 
 
+def test_probit_config_agrees_between_config_and_code():
+    """The live nowcast must run the probit that was validated.
+
+    The walk-forward panel, and so every published metric, uses
+    ``DEFAULT_PROBIT_CONFIG``; the CLI and the hub publisher pass the
+    settings.yaml block instead. The config kept three extra features
+    after the default grew to seven, and for December 2026 that alone
+    published an 11.3% recession probability where the validated
+    configuration gives 5.5%.
+    """
+    with CONFIG_PATH.open(encoding="utf-8") as fh:
+        probit_cfg = yaml.safe_load(fh)["model"]["ensemble"]["probit"]
+
+    effective = Nowcaster(pipeline=None, probit_config=probit_cfg).probit_config
+    assert effective == Nowcaster.DEFAULT_PROBIT_CONFIG, (
+        "config/settings.yaml and Nowcaster.DEFAULT_PROBIT_CONFIG disagree:\n"
+        f"  settings.yaml : {effective}\n"
+        f"  code default  : {Nowcaster.DEFAULT_PROBIT_CONFIG}\n"
+        "If the change is deliberate, change both and rebuild the panel."
+    )
+
+
 @pytest.mark.parametrize(
     "weights",
     [

@@ -54,7 +54,7 @@ class DataStorage:
             var_name="series_code",
             value_name="value",
         )
-        long.rename(columns={panel.index.name or "index": "date"}, inplace=True)
+        long = long.rename(columns={panel.index.name or "index": "date"})
         long["vintage_date"] = as_of
         self._con.execute(
             "INSERT INTO vintages SELECT * FROM long",
