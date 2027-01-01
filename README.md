@@ -190,8 +190,9 @@ python scripts/build_features.py --verify   # check the generator is leak-free f
 python scripts/build_features.py --start 1967-01-31 --step 1
 ```
 
-The data pipeline is fetched from 20 years before `--start` so the first
-window has a history to fit on; `--pipeline-start` overrides that.
+The model is always fitted on data from `DataPipeline.DEFAULT_START_DATE`, the
+same sample the live nowcast and the dashboard use, or from 20 years before
+`--start` if that is earlier; `--pipeline-start` overrides that.
 
 See [Point-in-Time Features](#point-in-time-features-for-downstream-models) for why this
 is not the same as slicing the history out of a single `Nowcaster.run()`.
@@ -466,7 +467,7 @@ Key settings in `config/settings.yaml`:
 | `model.ensemble.probit.add_lags` | 3 | Lagged copies of each probit feature |
 | `model.ensemble.probit.regularization` | 1.0 | L2 penalty; `fit_regularization_cv()` selects it by forward-chaining CV |
 | `model.ensemble.probit.extra_features` | `Nowcaster.DEFAULT_PROBIT_CONFIG` | Series added to the DFM factors |
-| `data.start_date` | 1980-01-01 | Historical sample start |
+| `data.start_date` | 1947-01-31 | Start of the sample the model is fitted on; matches `DataPipeline.DEFAULT_START_DATE`, which the published results use |
 | `data.vintage_dir` | data/vintages | ALFRED vintage storage |
 | `agent.llm_model` | gpt-4o-mini | LLM for narrative generation |
 

@@ -77,7 +77,6 @@ def main() -> int:
     n_regimes = args.n_regimes or model_cfg.get("n_regimes", 4)
     regime_labels = model_cfg.get("regime_labels", None)
     factor_names = model_cfg.get("factor_names", None)
-    start_date = settings.get("data", {}).get("start_date", "1980-01-01")
     cache_dir = settings.get("data", {}).get("cache_dir", "data/cache")
 
     from src.data.data_pipeline import DataPipeline
@@ -85,6 +84,9 @@ def main() -> int:
     from src.models.dynamic_factor_model import DynamicFactorModel
     from src.models.regime_switching import RegimeSwitchingModel
 
+    start_date = settings.get("data", {}).get(
+        "start_date", DataPipeline.DEFAULT_START_DATE
+    )
     client = FREDClient(api_key=api_key, cache_dir=cache_dir)
     pipeline = DataPipeline(fred_client=client, start_date=start_date)
 

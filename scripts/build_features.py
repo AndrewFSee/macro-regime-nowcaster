@@ -42,10 +42,11 @@ def parse_args() -> argparse.Namespace:
         "--pipeline-start",
         default=None,
         help=(
-            "First date the data pipeline fetches. Defaults to 20 years "
-            "before --start, so the first window has history to fit on. "
-            "This used to be pinned at 1980-01-01, which silently skipped "
-            "every as-of date before then."
+            "First date the data pipeline fetches. Defaults to the start of "
+            "the validated sample (DataPipeline.DEFAULT_START_DATE), or 20 "
+            "years before --start if that is earlier, so the first window "
+            "has history to fit on. This used to be pinned at 1980-01-01, "
+            "which silently skipped every as-of date before then."
         ),
     )
     parser.add_argument(
@@ -90,6 +91,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def default_pipeline_start(start: str) -> str:
+    """Where the pipeline's sample starts for a panel beginning at *start*.
+
+    The validated start, whatever *start* is: a row for a given month must
+    not depend on which other months were asked for.  Only a panel that
+    begins too early to have 20 years of run-up moves it back.
+    """
+    from src.data.data_pipeline import DataPipeline
+
+    validated = pd.Timestamp(DataPipeline.DEFAULT_START_DATE)
+    run_up = pd.Timestamp(start) - pd.DateOffset(years=20)
+    return min(validated, run_up).strftime("%Y-%m-%d")
+
+
 def main() -> int:
     args = parse_args()
     load_dotenv()
@@ -115,9 +130,7 @@ def main() -> int:
     # and reported as a successful run 13 years and two recessions short.
     # Those are the 1969-70 and 1973-75 recessions, which is most of what
     # the reconstructed spreads were added to recover.
-    pipeline_start = args.pipeline_start or (
-        pd.Timestamp(args.start) - pd.DateOffset(years=20)
-    ).strftime("%Y-%m-%d")
+    pipeline_start = args.pipeline_start or default_pipeline_start(args.start)
     logger.info(f"Data pipeline starts {pipeline_start} (as-of from {args.start})")
 
     # Every window of a walk-forward must see the same data. The run reads

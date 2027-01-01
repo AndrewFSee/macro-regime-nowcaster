@@ -81,7 +81,7 @@ def live_nowcast() -> dict:
     data_cfg = settings.get("data", {})
 
     client = FREDClient(api_key=api_key, cache_dir=str(PROJECT_ROOT / data_cfg.get("cache_dir", "data/cache")))
-    pipeline = DataPipeline(fred_client=client, start_date=data_cfg.get("start_date", "1980-01-01"))
+    pipeline = DataPipeline(fred_client=client, start_date=data_cfg.get("start_date", DataPipeline.DEFAULT_START_DATE))
     nowcaster = Nowcaster(
         pipeline=pipeline,
         n_factors=model_cfg.get("n_factors", 4),

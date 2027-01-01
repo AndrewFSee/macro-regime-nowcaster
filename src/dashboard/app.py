@@ -41,21 +41,11 @@ import plotly.graph_objects as go
 import streamlit as st
 from loguru import logger
 
+from src.data.data_pipeline import DataPipeline
+from src.models.regime_backtest import NBER_RECESSIONS
 from src.utils.logging_config import setup_logging
 
 setup_logging(level="WARNING")
-
-# ---------------------------------------------------------------------------
-# NBER recession dates for shading
-# ---------------------------------------------------------------------------
-NBER_RECESSIONS = [
-    ("1980-01-01", "1980-07-31"),
-    ("1981-07-01", "1982-11-30"),
-    ("1990-07-01", "1991-03-31"),
-    ("2001-03-01", "2001-11-30"),
-    ("2007-12-01", "2009-06-30"),
-    ("2020-02-01", "2020-04-30"),
-]
 
 # ---------------------------------------------------------------------------
 # Real-time (walk-forward) history
@@ -205,7 +195,21 @@ SIGNAL_COLORS = {
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.title("⚙️ Controls")
-    start_date = st.date_input("Start Date", value=pd.Timestamp("2000-01-01"))
+    # Display only. This box used to set the pipeline's start date as well,
+    # so the dashboard fitted the model on data from 2000 and disagreed
+    # with the live nowcast and the walk-forward panel, and zooming a chart
+    # changed the forecast. The model's sample is not a viewing preference.
+    chart_start = st.date_input(
+        "Charts From",
+        value=pd.Timestamp("2000-01-01"),
+        min_value=pd.Timestamp("1950-01-01"),
+        max_value=pd.Timestamp.today(),
+        help=(
+            f"Sets the left edge of the charts only. The model is always "
+            f"fitted on data from {DataPipeline.DEFAULT_START_DATE[:4]}, the "
+            f"sample its published results were measured on."
+        ),
+    )
     end_date = st.date_input("End Date", value=pd.Timestamp.today())
     # Default from the model, not a literal. This slider read value=4
     # after the validated default moved to 5, so the dashboard was
@@ -271,7 +275,8 @@ def _add_nber_shading(fig: go.Figure, x_min=None, x_max=None) -> None:
     """Add NBER recession shading rectangles to a Plotly figure."""
     for start, end in NBER_RECESSIONS:
         s = pd.Timestamp(start)
-        e = pd.Timestamp(end)
+        # Shade through the end of the trough month, as the labels do.
+        e = pd.Timestamp(end) + pd.offsets.MonthEnd(0)
         if x_max and s > pd.Timestamp(x_max):
             continue
         if x_min and e < pd.Timestamp(x_min):
@@ -283,6 +288,13 @@ def _add_nber_shading(fig: go.Figure, x_min=None, x_max=None) -> None:
             line_width=0,
             annotation_text="",
         )
+
+
+def _chart_range(index: pd.DatetimeIndex) -> list[pd.Timestamp]:
+    """X-axis range for *index*, starting at the date chosen in the sidebar."""
+    first, last = index.min(), index.max()
+    start = pd.Timestamp(chart_start)
+    return [max(first, start) if start < last else first, last]
 
 
 def _show_instructions() -> None:
@@ -303,7 +315,7 @@ def _show_instructions() -> None:
 
 
 @st.cache_data(ttl=3600, show_spinner="Running nowcast pipeline…")
-def _run_nowcast(start: str, end: str, n_fac: int):
+def _run_nowcast(end: str, n_fac: int):
     """Cached nowcast execution.  Returns all artefacts needed for display."""
     from dotenv import load_dotenv
     load_dotenv()
@@ -313,12 +325,11 @@ def _run_nowcast(start: str, end: str, n_fac: int):
         return None, "FRED_API_KEY not set — add it to your .env file."
 
     try:
-        from src.data.data_pipeline import DataPipeline
         from src.data.fred_client import FREDClient
         from src.models.nowcaster import Nowcaster
 
         client = FREDClient(api_key=api_key)
-        pipeline = DataPipeline(fred_client=client, start_date=start)
+        pipeline = DataPipeline(fred_client=client)
         nowcaster = Nowcaster(
             pipeline=pipeline,
             n_factors=n_fac,
@@ -355,7 +366,7 @@ data = None
 error_msg = None
 
 if run_button:
-    data, error_msg = _run_nowcast(str(start_date), str(end_date), n_factors)
+    data, error_msg = _run_nowcast(str(end_date), n_factors)
     if data is not None:
         st.session_state["nowcast_data"] = data
     if error_msg:
@@ -577,7 +588,7 @@ else:
             yaxis=dict(title="Probability", range=[0, 1], tickformat=".0%"),
             xaxis=dict(
                 title="Date",
-                range=[regime_probs.index.min(), regime_probs.index.max()],
+                range=_chart_range(regime_probs.index),
             ),
             legend=dict(orientation="h", yanchor="bottom", y=1.02),
             height=350,
@@ -585,7 +596,7 @@ else:
         )
         st.plotly_chart(fig_probs, width="stretch")
         st.caption(
-            "In-sample: the model is fitted on the full selected window, so past "
+            "In-sample: the model is fitted on the full sample, so past "
             "months are scored with parameters estimated partly from later data. "
             "The most recent point is real-time-safe; earlier points are not a "
             "track record."
@@ -659,7 +670,7 @@ else:
                     dtick="M60",
                     tickangle=-45,
                     tickfont=dict(size=9),
-                    range=[series_display.index.min(), series_display.index.max()],
+                    range=_chart_range(series_display.index),
                 ),
                 yaxis=dict(title="z-score", range=[-3.5, 3.5]),
             )
@@ -731,7 +742,7 @@ else:
             yaxis=dict(title="P(Recession)", range=[0, 1], tickformat=".0%"),
             xaxis=dict(
                 title="Date",
-                range=[regime_probs.index.min(), regime_probs.index.max()],
+                range=_chart_range(regime_probs.index),
             ),
             height=280,
             margin=dict(l=10, r=10, t=10, b=30),

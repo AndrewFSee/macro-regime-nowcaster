@@ -83,7 +83,9 @@ data:
   fred_api_base_url: "https://api.stlouisfed.org/fred"
   cache_dir: "data/cache"
   database_path: "data/nowcaster.duckdb"
-  start_date: "1980-01-01"
+  # Must match DataPipeline.DEFAULT_START_DATE, the start of the sample the
+  # published results were measured on.
+  start_date: "1947-01-31"
   vintage_dir: "data/vintages"
 
 agent:
