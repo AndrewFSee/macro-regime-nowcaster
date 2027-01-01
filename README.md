@@ -465,7 +465,7 @@ Key settings in `config/settings.yaml`:
 | `model.ensemble.weights.sahm` | 0.20 | Sahm rule weight |
 | `model.ensemble.probit.add_lags` | 3 | Lagged copies of each probit feature |
 | `model.ensemble.probit.regularization` | 1.0 | L2 penalty; `fit_regularization_cv()` selects it by forward-chaining CV |
-| `model.ensemble.probit.extra_features` | CFNAI, T10Y2Y, BAA10Y | Series added to the DFM factors |
+| `model.ensemble.probit.extra_features` | `Nowcaster.DEFAULT_PROBIT_CONFIG` | Series added to the DFM factors |
 | `data.start_date` | 1980-01-01 | Historical sample start |
 | `data.vintage_dir` | data/vintages | ALFRED vintage storage |
 | `agent.llm_model` | gpt-4o-mini | LLM for narrative generation |
