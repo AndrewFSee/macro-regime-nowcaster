@@ -30,12 +30,21 @@ class DataPipeline:
     fred_client : FREDClient
         Authenticated FRED client.
     start_date : str
-        Earliest observation date (ISO-8601).
+        Earliest observation date (ISO-8601).  Defaults to
+        ``DEFAULT_START_DATE``, the start of the validated sample.
     series_config_path : str | Path
         Path to ``fred_series.yaml``.
     storage : object | None
         Optional persistence backend (``DataStorage``).
     """
+
+    # Where the estimation sample starts, for every caller that reports the
+    # model's output.  The factors, their scale and the GDP regression all
+    # depend on it, so it is part of the model configuration: this is the
+    # start behind the walk-forward panel and every published number.  The
+    # live nowcast used 1980 and the dashboard 2000, and on the same data
+    # the three reported GDP nowcasts of 2.4%, 2.2% and 0.7%.
+    DEFAULT_START_DATE = "1947-01-31"
 
     # Series whose downstream signals are defined on *published units*
     # rather than on z-scores: the Sahm rule needs the unemployment rate
@@ -47,7 +56,7 @@ class DataPipeline:
     def __init__(
         self,
         fred_client: FREDClient | None = None,
-        start_date: str = "1980-01-01",
+        start_date: str = DEFAULT_START_DATE,
         series_config_path: str | Path = "config/fred_series.yaml",
         storage: object | None = None,
         *,
