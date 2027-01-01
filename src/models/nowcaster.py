@@ -570,9 +570,14 @@ class Nowcaster:
                 raise RuntimeError("No FRED client on pipeline")
 
             # Raw real GDP (quarterly, levels, billions of chained $)
+            # In a vintage run the target must be the vintage too; fetched
+            # without a date it was today's GDP, whatever month was asked for.
+            as_of = getattr(self.pipeline, "as_of_", None)
+            vintage = {} if as_of is None else {"as_of": as_of}
             gdpc1 = fred_client.get_series(
                 "GDPC1",
                 start_date=str(factors.index[0].date()),
+                **vintage,
             )
 
             if gdpc1 is None or len(gdpc1) < 20:

@@ -19,6 +19,7 @@ from src.data.transformations import (
     apply_transform,
     standardize_expanding,
 )
+from src.data.vintages import NotPublishedError
 from src.utils.date_utils import ragged_edge_mask
 
 
@@ -75,6 +76,10 @@ class DataPipeline:
         # Publication-lag masking models *when* a number appeared; this
         # models *what* the number said at the time.  Backtests need both.
         self.use_vintages = use_vintages
+        # The vintage date of the last run, for anything else that fetches
+        # data for the same run (the GDP regression's target). None when
+        # running on the latest values.
+        self.as_of_: str | None = None
         self._series_cfg = self._load_series_config(self.series_config_path)
         self._derived_cfg = self._load_derived_config(self.series_config_path)
         # Monthly-aligned, *untransformed* levels for the series whose
@@ -209,6 +214,7 @@ class DataPipeline:
         # Point-in-time mode asks for the vintage that existed on
         # end_date, so revisions published later never reach the model.
         as_of = end_date if self.use_vintages else None
+        self.as_of_ = as_of
         for entry in self._series_cfg:
             code = entry["code"]
             try:
@@ -221,7 +227,20 @@ class DataPipeline:
                 raw[code] = s
                 logger.debug(f"Fetched {code}: {len(s)} observations")
             except Exception as exc:
-                logger.warning(f"Could not fetch {code}: {exc}")
+                if as_of is not None and code in self.RAW_LEVEL_SERIES:
+                    # Without its input a threshold signal falls back to 0.5,
+                    # which reads as an opinion. Most archives start decades
+                    # after their series, so this is the normal case for an
+                    # early date, not a rare failure: as of December 2008 it
+                    # moved the recession probability from 99% to 75%.
+                    raise RuntimeError(
+                        f"{code} was not available as of {as_of}, and the "
+                        f"ensemble cannot be computed without it"
+                    ) from exc
+                if isinstance(exc, NotPublishedError):
+                    logger.debug(f"Leaving out {code}: {exc}")
+                else:
+                    logger.warning(f"Could not fetch {code}: {exc}")
         return raw
 
     def _add_derived(self, panel: pd.DataFrame) -> pd.DataFrame:

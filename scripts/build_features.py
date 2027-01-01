@@ -60,9 +60,18 @@ def parse_args() -> argparse.Namespace:
         "--vintages",
         action="store_true",
         help=(
-            "Fetch ALFRED point-in-time vintages instead of latest revised "
-            "values. Much slower (one API call per series per date) but the "
-            "only way to reproduce what was actually knowable."
+            "Use each series as originally released instead of its latest "
+            "revised values. Run scripts/fetch_vintages.py first. Starts no "
+            "earlier than March 2001, when CFNAI was first released."
+        ),
+    )
+    parser.add_argument(
+        "--vintage-values",
+        choices=["original", "revised"],
+        default="original",
+        help=(
+            "With --vintages: 'revised' keeps the same series and dates but "
+            "uses today's figures, as a control that isolates revisions."
         ),
     )
     parser.add_argument(
@@ -95,8 +104,7 @@ def parse_args() -> argparse.Namespace:
         help=(
             f"Months to fit at once, each using about one core and 200 MB. "
             f"Changes the result only by rounding. Default: a third of the logical "
-            f"processors, at most 6 ({default_workers()} here), or 1 with "
-            f"--vintages, where every window calls the rate-limited API."
+            f"processors, at most 6 ({default_workers()} here)."
         ),
     )
     parser.add_argument("--log-level", default="INFO")
@@ -134,6 +142,7 @@ def main() -> int:
 
     from src.data.data_pipeline import DataPipeline
     from src.data.fred_client import FREDClient
+    from src.data.vintages import FIRST_CFNAI_RELEASE, VintageClient
     from src.models.walk_forward import (
         assert_point_in_time,
         generate_feature_panel,
@@ -159,7 +168,7 @@ def main() -> int:
     # after on the new — and the partial-file check cannot tell them apart.
     partial = Path(args.output).with_suffix(".partial.csv")
     resuming = partial.exists()
-    refresh = not (args.no_refresh or args.verify or args.vintages or resuming)
+    refresh = not (args.no_refresh or args.verify or resuming)
     if refresh:
         logger.info(f"Refreshing every series in {args.cache_dir} before the run")
         DataPipeline(
@@ -178,6 +187,17 @@ def main() -> int:
         )
 
     client = FREDClient(api_key=api_key, cache_dir=args.cache_dir, max_age=None)
+    if args.vintages:
+        if not Path("data/vintages/CFNAI.csv").exists():
+            logger.error("No releases found; run scripts/fetch_vintages.py first.")
+            return 1
+        if pd.Timestamp(args.start) < pd.Timestamp(FIRST_CFNAI_RELEASE):
+            logger.error(
+                f"--vintages needs --start on or after {FIRST_CFNAI_RELEASE}: "
+                f"CFNAI had not been released before then."
+            )
+            return 1
+        client = VintageClient("data/vintages", client, args.vintage_values)
     pipeline = DataPipeline(
         fred_client=client,
         start_date=pipeline_start,
@@ -203,7 +223,7 @@ def main() -> int:
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    workers = args.workers or (1 if args.vintages else default_workers())
+    workers = args.workers or default_workers()
     if workers > 1:
         # Fetch anything the cache is missing now. Left to the workers,
         # one could read a series while another was still writing it, and
