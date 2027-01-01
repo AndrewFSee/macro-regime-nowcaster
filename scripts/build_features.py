@@ -5,8 +5,9 @@ each fit, so every value is one an observer could actually have computed
 at that date.  See ``src/models/walk_forward.py`` for why slicing a
 single full-sample fit is not equivalent.
 
-This is slow — one DFM/RSM/probit fit per step — so results are cached
-incrementally and re-runs resume rather than recompute.
+This is slow — one DFM/RSM/probit fit per step — so months are fitted in
+parallel (``--workers``), results are cached incrementally, and re-runs
+resume rather than recompute.
 
 Usage
 -----
@@ -87,8 +88,24 @@ def parse_args() -> argparse.Namespace:
             "run; a resumed run pins without refreshing."
         ),
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help=(
+            f"Months to fit at once, each using about one core and 200 MB. "
+            f"Changes the result only by rounding. Default: a third of the logical "
+            f"processors, at most 6 ({default_workers()} here), or 1 with "
+            f"--vintages, where every window calls the rate-limited API."
+        ),
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args()
+
+
+def default_workers() -> int:
+    """Enough to be quick while leaving the machine usable."""
+    return min(6, max(1, (os.cpu_count() or 1) // 3))
 
 
 def default_pipeline_start(start: str) -> str:
@@ -186,6 +203,13 @@ def main() -> int:
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    workers = args.workers or (1 if args.vintages else default_workers())
+    if workers > 1:
+        # Fetch anything the cache is missing now. Left to the workers,
+        # one could read a series while another was still writing it, and
+        # a truncated series is a plausible-looking one.
+        pipeline.run()
+
     logger.info(
         f"Building features {args.start} → {args.end or 'today'} "
         f"every {args.step} month(s). This refits the model at each step."
@@ -196,6 +220,8 @@ def main() -> int:
         end=args.end,
         step_months=args.step,
         cache_path=out_path.with_suffix(".partial.csv"),
+        workers=workers,
+        worker_log_level=args.log_level,
     )
     panel.to_csv(out_path)
 
