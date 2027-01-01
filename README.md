@@ -186,7 +186,8 @@ python scripts/build_features.py --verify   # check the generator is leak-free f
 
 # Then generate. This is the command behind every downstream number below:
 # bare `build_features.py` starts in 2000 and would not reproduce them.
-# Slow (one model fit per month) but resumes from its incremental cache.
+# Slow (one model fit per month), so months are fitted in parallel;
+# --workers sets how many at once. Resumes from its incremental cache.
 python scripts/build_features.py --start 1967-01-31 --step 1
 ```
 
@@ -693,7 +694,8 @@ python scripts/build_features.py --step 1 --start 1967-01-31   # the panel
 python scripts/measure_recession.py                            # every figure above
 ```
 
-**The first takes several hours** — 717 separate model fits, which is the point: a
+**The first takes roughly 40 minutes** with six workers on a 14-core laptop, and
+hours with one — 717 separate model fits, which is the point: a
 cheaper history would not be point-in-time. A fresh run refreshes the FRED cache
 once and then pins it, so every window sees the same data; an interrupted run
 resumes on that same pinned data. `data/` is gitignored, so a fresh clone pays

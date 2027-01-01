@@ -29,7 +29,11 @@ computed.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import multiprocessing
+import os
+from collections.abc import Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +43,7 @@ from loguru import logger
 
 from src.models.nowcaster import Nowcaster
 from src.models.regime_backtest import nber_labels_available_at
+from src.utils.logging_config import setup_logging
 
 # Longest publication lag in fred_series.yaml (CSUSHPISA, 60 days).  A row
 # dated month-end T is not fully computable until every input series for
@@ -248,6 +253,77 @@ def generate_features_asof(
     return row
 
 
+# One fit keeps about one core busy however many threads BLAS is offered,
+# so with a process per window the extra threads only compete.
+_BLAS_THREAD_VARS = (
+    "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+)
+
+# Set once per worker process by _init_worker, so the pipeline is pickled
+# per worker rather than per window.
+_worker_args: tuple[Any, dict[str, Any]] | None = None
+
+
+def _init_worker(pipeline: Any, feature_kwargs: dict, log_level: str) -> None:
+    global _worker_args
+    _worker_args = (pipeline, feature_kwargs)
+    setup_logging(level=log_level)
+
+
+def _fit_window(as_of: pd.Timestamp) -> dict[str, float]:
+    assert _worker_args is not None, "worker used before _init_worker"
+    pipeline, feature_kwargs = _worker_args
+    return generate_features_asof(pipeline, as_of, **feature_kwargs)
+
+
+def _fit_in_parallel(
+    pipeline: Any,
+    dates: list[pd.Timestamp],
+    workers: int,
+    feature_kwargs: dict[str, Any],
+    log_level: str,
+) -> Iterator[tuple[pd.Timestamp, dict[str, float] | Exception]]:
+    """Fit every window in *dates* across processes, yielding as each ends.
+
+    Windows share nothing but the (pinned) data, so the order they finish
+    in does not affect any row.  A window that raises yields its exception.
+    A worker that *dies* raises here instead: every outstanding window
+    fails with it, and near the end of a run those could be few enough to
+    pass ``max_failure_fraction`` as ordinary skips.
+    """
+    saved = {k: os.environ.get(k) for k in _BLAS_THREAD_VARS}
+    # Read by BLAS when a worker first imports numpy, which is why the
+    # workers are spawned rather than forked.
+    os.environ.update(dict.fromkeys(_BLAS_THREAD_VARS, "1"))
+    pool = ProcessPoolExecutor(
+        max_workers=min(workers, len(dates)),
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=_init_worker,
+        initargs=(pipeline, feature_kwargs, log_level),
+    )
+    try:
+        futures = {pool.submit(_fit_window, d): d for d in dates}
+        for future in as_completed(futures):
+            try:
+                outcome: dict[str, float] | Exception = future.result()
+            except BrokenProcessPool as exc:
+                raise RuntimeError(
+                    "A walk-forward worker process died, so the run was "
+                    "stopped. Rows already finished are in the cache file; "
+                    "run again to resume from them."
+                ) from exc
+            except Exception as exc:  # noqa: BLE001
+                outcome = exc
+            yield futures[future], outcome
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def generate_feature_panel(
     pipeline: Any,
     start: str | pd.Timestamp,
@@ -258,6 +334,8 @@ def generate_feature_panel(
     on_error: str = "warn",
     max_failure_fraction: float = 0.05,
     progress: Callable[[int, int, pd.Timestamp], None] | None = None,
+    workers: int = 1,
+    worker_log_level: str = "WARNING",
     **feature_kwargs: Any,
 ) -> pd.DataFrame:
     """Walk forward from *start* to *end*, one model fit per date.
@@ -284,6 +362,15 @@ def generate_feature_panel(
         120 consecutive windows — two recessions — and reported success.
         A panel missing a sixth of its span is a different object from
         the one that was asked for, and should say so.
+    workers : int
+        Processes to fit windows in.  Workers run BLAS on one thread, which
+        rounds differently from several: on the real panel that moved no
+        value by more than about 1e-5, and with one thread on both sides
+        the results are identical.  Above 1 the pipeline must be picklable, its data should already be
+        cached, and the calling script needs an
+        ``if __name__ == "__main__"`` guard.
+    worker_log_level : str
+        Log level inside the worker processes.
 
     Returns
     -------
@@ -326,22 +413,55 @@ def generate_feature_panel(
     total = len(dates)
     failures: list[pd.Timestamp] = []
 
-    for i, as_of in enumerate(dates, start=1):
-        if as_of in rows:
-            continue
-        if progress is not None:
-            progress(i, total, as_of)
-        logger.info(f"Walk-forward [{i}/{total}]: fitting as of {as_of.date()}")
-        try:
-            rows[as_of] = generate_features_asof(
-                pipeline, as_of, **feature_kwargs
+    def _fit_sequentially() -> Iterator[
+        tuple[pd.Timestamp, dict[str, float] | Exception]
+    ]:
+        for i, as_of in enumerate(dates, start=1):
+            if as_of in cached:
+                continue
+            if progress is not None:
+                progress(i, total, as_of)
+            logger.info(
+                f"Walk-forward [{i}/{total}]: fitting as of {as_of.date()}"
             )
-        except Exception as exc:
+            try:
+                yield as_of, generate_features_asof(
+                    pipeline, as_of, **feature_kwargs
+                )
+            except Exception as exc:  # noqa: BLE001
+                yield as_of, exc
+
+    todo = [d for d in dates if d not in cached]
+    parallel = workers > 1 and len(todo) > 1
+    if parallel:
+        logger.info(
+            f"Walk-forward: fitting {len(todo)} windows in "
+            f"{min(workers, len(todo))} processes"
+        )
+        outcomes = _fit_in_parallel(
+            pipeline, todo, workers, feature_kwargs, worker_log_level
+        )
+    else:
+        outcomes = _fit_sequentially()
+
+    done = total - len(todo)
+    for as_of, outcome in outcomes:
+        done += 1
+        if parallel:
+            # Windows finish out of order, so count them rather than
+            # report a position in the calendar.
+            if progress is not None:
+                progress(done, total, as_of)
+            logger.info(
+                f"Walk-forward [{done}/{total}]: finished {as_of.date()}"
+            )
+        if isinstance(outcome, Exception):
             if on_error == "raise":
-                raise
-            logger.warning(f"Walk-forward failed at {as_of.date()}: {exc}")
+                raise outcome
+            logger.warning(f"Walk-forward failed at {as_of.date()}: {outcome}")
             failures.append(as_of)
             continue
+        rows[as_of] = outcome
 
         if cache_file is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -353,6 +473,7 @@ def generate_feature_panel(
         raise RuntimeError("No successful walk-forward windows")
 
     if failures:
+        failures.sort()
         share = len(failures) / max(total, 1)
         logger.warning(
             f"Walk-forward skipped {len(failures)} of {total} windows "

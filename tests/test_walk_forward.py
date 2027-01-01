@@ -13,6 +13,7 @@ the final row.  These tests hold it to that.
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -23,6 +24,7 @@ import pytest
 
 from src.data.data_pipeline import DataPipeline
 from src.models.walk_forward import (
+    _BLAS_THREAD_VARS,
     MAX_PUBLICATION_LAG,
     assert_point_in_time,
     generate_feature_panel,
@@ -229,4 +231,72 @@ def test_assert_point_in_time_detects_a_leak(pipeline, monkeypatch):
             start="2012-01-31",
             step_months=6,
             **_FAST,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Fitting windows in parallel
+# ---------------------------------------------------------------------------
+
+
+class _FailsIn2014(_SyntheticPipeline):
+    """One window raises. Subclassed, as a monkeypatch would not reach a worker."""
+
+    def run(self, end_date=None, save_vintage=False):
+        if str(end_date).startswith("2014"):
+            raise ValueError("no data")
+        return super().run(end_date=end_date, save_vintage=save_vintage)
+
+
+class _CrashesIn2014(_SyntheticPipeline):
+    """One window takes its whole process down, as a native crash does."""
+
+    def run(self, end_date=None, save_vintage=False):
+        if str(end_date).startswith("2014"):
+            os._exit(1)
+        return super().run(end_date=end_date, save_vintage=save_vintage)
+
+
+_YEARLY = {"start": "2011-12-31", "end": "2015-12-31", "step_months": 12}
+
+
+def test_parallel_panel_matches_sequential(pipeline, tmp_path):
+    """Workers must only change the speed.
+
+    Not compared exactly: workers use one BLAS thread and this process may
+    use several, and the two round differently.
+    """
+    threads = {k: os.environ.get(k) for k in _BLAS_THREAD_VARS}
+    sequential = generate_feature_panel(pipeline, **_YEARLY, **_FAST)
+    parallel = generate_feature_panel(
+        pipeline, **_YEARLY, **_FAST, workers=2,
+        cache_path=tmp_path / "p.csv",
+    )
+    pd.testing.assert_frame_equal(sequential, parallel, rtol=1e-4, atol=1e-4)
+    assert len(pd.read_csv(tmp_path / "p.csv")) == len(sequential)
+    assert threads == {k: os.environ.get(k) for k in _BLAS_THREAD_VARS}, (
+        "the workers' BLAS thread limit leaked into this process"
+    )
+
+
+def test_parallel_failed_window_is_skipped_or_raised():
+    panel = generate_feature_panel(
+        _FailsIn2014(), **_YEARLY, **_FAST, workers=2,
+        max_failure_fraction=0.5,
+    )
+    assert pd.Timestamp("2014-12-31") not in panel.index
+    assert len(panel) == 4
+
+    with pytest.raises(ValueError, match="no data"):
+        generate_feature_panel(
+            _FailsIn2014(), **_YEARLY, **_FAST, workers=2, on_error="raise",
+        )
+
+
+def test_a_dead_worker_stops_the_run():
+    """It must not pass as skipped windows, however many are tolerated."""
+    with pytest.raises(RuntimeError, match="worker process died"):
+        generate_feature_panel(
+            _CrashesIn2014(), **_YEARLY, **_FAST, workers=2,
+            max_failure_fraction=1.0,
         )
