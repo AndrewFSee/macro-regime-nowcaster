@@ -112,7 +112,7 @@ class VintageClient:
             newest = table[table["superseded"] == table["superseded"].max()]
             series = newest.set_index("date")["value"].reindex(series.index)
         series = series.dropna().sort_index()
-        series.index = pd.to_datetime(series.index, format="%Y%m%d")
+        series.index = pd.to_datetime(series.index.astype(str), format="%Y%m%d")
         series.name = series_id
         if start_date:
             series = series.loc[start_date:]
