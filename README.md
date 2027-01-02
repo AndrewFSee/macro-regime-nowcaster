@@ -21,7 +21,7 @@ This project implements a **real-time macroeconomic regime nowcaster** that inge
 - **Estrella–Mishkin Yield-Curve Probit** — Canonical NY Fed specification (12-month-ahead recession on T10Y3M) available as a standalone baseline
 - **Look-Ahead-Free Pipeline** — Expanding-window standardization, Kalman-filtered (not smoothed) factors *and* Hamilton-filtered (not Kim-smoothed) regime probabilities, ragged-edge masking with per-series publication lags, and NBER labels restricted to turning points that had actually been announced
 - **Point-in-Time Feature Generation** — `walk_forward` refits the model once per as-of date and keeps only the final row, so a feature table for a downstream model contains only values that were computable at the time; `assert_point_in_time()` enforces it
-- **ALFRED Vintage Support** — `DataPipeline(use_vintages=True)` fetches each series as it stood on the run date, so later revisions never reach the model
+- **Original-Release Data** — `build_features.py --vintages` rebuilds history from 2001 with every series as first published, so later revisions never reach the model
 - **OLS-Calibrated GDP Nowcast** — Factor-augmented GDP prediction against actual GDPC1 growth, with the target quarter held out and a predictive (not residual) confidence interval
 - **LLM Narrative Agent** — GPT-powered macro analyst that synthesizes quantitative signals with scraped Federal Reserve communications (FOMC minutes, Beige Book, speeches)
 - **Interactive Streamlit Dashboard** — Full visualization suite with regime probabilities, factor dynamics, allocation weights, and one-click narrative generation
@@ -47,16 +47,15 @@ and [Is It Useful Downstream?](#is-it-useful-downstream)
 | Predicting forward equity returns | **no skill** (negative R² everywhere) |
 | Predicting forward volatility | **a hypothesis only** — CFNAI ranks 3–6 month volatility (IC +0.24), but not beyond what selecting it from ~90 cells could produce |
 | Predicting forward drawdown | **no skill** (negative R² everywhere) |
-| COVID, in real time | **missed** — two months is below the data's resolution |
+| COVID, in real time | **caught late** — no warning in February or March 2020, 97% at the end of April, the recession's last month |
 
 **Read this before building on it.** The ensemble is a well-calibrated
 recession detector that beats professional forecasters at the current horizon.
 It has **not** been shown to beat the free CFNAI index it partly consumes: ahead
 over the full sample but not significantly, and since 1990 no better at all —
 its whole measured edge comes from before 1990. It is a coincident detector, not
-a forecaster: at twelve months it is at chance, and it missed COVID entirely —
-correctly, since a two-month policy-induced stop is not a business-cycle
-turning point. On equity targets
+a forecaster: at twelve months it is at chance, and it caught COVID only in the
+recession's last month, with no warning beforehand. On equity targets
 under purged cross-validation it shows **no skill on returns or
 drawdown**, and the one volatility candidate is a hypothesis, not a finding. Its defensible value is a well-calibrated recession
 probability, an interpretable decomposition of 75 series into factors that are
@@ -371,7 +370,7 @@ row.
 | Expanding-window standardization | z-scores at time $t$ use only data through $t$ |
 | Filtered factors | DFM defaults to `filtered_factors_`; RSM defaults to `filtered_probs_` |
 | Ragged-edge masking | Per-series `publication_lag_days` masks observations not yet released at the run's `end_date` |
-| ALFRED vintages | `DataPipeline(use_vintages=True)` fetches each series *as it stood* on the run date, so revisions published later never reach the model |
+| Original releases | `build_features.py --vintages` serves each series *as it stood* on each date (ALFRED, and the Chicago Fed for CFNAI before 2011), and stops if CFNAI or unemployment was not yet available |
 | NBER announcement lag | `nber_labels_available_at()` restricts labels to turning points the NBER had actually announced — they are published 5–21 months after the month they date |
 | No forward fill or back fill | Stale data stays NaN; signals fall back to 0.5 rather than consuming a stale value |
 | Fixed decision threshold | Metrics are reported at 0.5 alongside threshold-free AUC and Brier; tuning a cut-off on the evaluation labels inflates every number derived from it |
@@ -663,6 +662,49 @@ pip install -e ".[benchmarks]"   # openpyxl, for the SPF .xlsx files
 python scripts/measure_spf.py     # downloads the SPF files on first run
 ```
 
+### Does it survive the data as first published?
+
+Every figure above uses today's revised data, lagged to its release date: right
+about *when* a number was known, not about *what* it said. This test rebuilds
+each month from March 2001 on the figures as first published. March 2001 is when
+the Chicago Fed's record of CFNAI releases begins; FRED's archive of it starts
+only in 2011.
+
+*Revised* is the control: the same series and observation dates, with today's
+values, so the two differ only by revisions (bar 1984–2002 reserve balances,
+which FRED has since withdrawn). *Published* is the panel behind the rest of this
+README, on the same 309 months, 28 of them in recession.
+
+| Signal | Original AUC | Brier | Revised AUC | Brier | Published AUC | Brier |
+|---|---|---|---|---|---|---|
+| Ensemble (p_recession) | 0.936 | 0.0591 | 0.931 | 0.0554 | 0.928 | 0.0593 |
+| CFNAI alone | 0.938 | 0.0694 | 0.942 | 0.0574 | 0.943 | 0.0567 |
+| Probit alone | 0.838 | 0.0721 | 0.892 | 0.0655 | 0.900 | 0.0752 |
+| Markov-switching alone | 0.922 | 0.1079 | 0.917 | 0.0957 | 0.902 | 0.0811 |
+| Sahm alone | 0.820 | 0.1445 | 0.853 | 0.1397 | 0.853 | 0.1397 |
+
+**No sign that revisions flatter the ensemble's ranking.** Original minus revised
+AUC is +0.005 [−0.111, +0.054]; Brier is +0.004 [−0.018, +0.019], slightly worse.
+Those intervals are wide: with three recessions, a loss of 0.1 AUC cannot be
+excluded.
+
+**Against CFNAI, still no significant edge.** On original data the two tie on AUC
+(−0.002 [−0.103, +0.008]) and the ensemble is ahead on Brier
+(−0.010 [−0.027, +0.043]), not significantly. CFNAI's first releases cross 0.5 in
+15 expansion months against 8 on revised data; the ensemble goes from 8 to 9.
+That is a reason to test the blend further, not evidence that it wins.
+
+At the fixed 0.5 threshold the ensemble catches 14 of the 28 recession months on
+either version of the data.
+
+```bash
+pip install -e ".[benchmarks]"      # openpyxl, for the Chicago Fed file
+python scripts/fetch_vintages.py    # about ten minutes, once
+python scripts/build_features.py --vintages --start 2001-03-31 --output data/features.original.csv
+python scripts/build_features.py --vintages --vintage-values revised --start 2001-03-31 --output data/features.revised.csv
+python scripts/measure_revisions.py
+```
+
 ### Caveats that bound every number above
 
 **Eight episodes is still a small sample.** Doubling it from four reversed
@@ -674,11 +716,13 @@ interval says otherwise.
 indistinguishable from chance; the probit, at 0.590, is the better long-horizon
 reader.
 
-**COVID was missed in real time.** The 2020 recession lasted two months; monthly
-macro data published with a lag physically cannot resolve it. A business-cycle
-model *should* miss a policy-induced two-month stop: the DFM, the
+**COVID was caught late in real time.** The ensemble read 7% at the end of
+February 2020 and 8% at the end of March, then 97% at the end of April, the
+recession's last month (68% on the data as first published). It then stayed above
+50% through July, three months after the recession ended. Monthly data published
+with a lag cannot resolve a two-month recession any faster, and the DFM, the
 Markov-switching model and the probit all assume recessions emerge from a
-slowly-evolving latent state, and February 2020 had none of that.
+slowly-evolving latent state, which February 2020 gave no sign of.
 
 **FRED revises history.** The cache now refreshes daily, so each rebuild uses
 FRED's latest revised data for every month, not what was first published. The
