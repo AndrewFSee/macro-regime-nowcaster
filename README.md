@@ -47,16 +47,15 @@ and [Is It Useful Downstream?](#is-it-useful-downstream)
 | Predicting forward equity returns | **no skill** (negative R² everywhere) |
 | Predicting forward volatility | **a hypothesis only** — CFNAI ranks 3–6 month volatility (IC +0.24), but not beyond what selecting it from ~90 cells could produce |
 | Predicting forward drawdown | **no skill** (negative R² everywhere) |
-| COVID, in real time | **missed** — two months is below the data's resolution |
+| COVID, in real time | **caught late** — no warning in February or March 2020, 97% at the end of April, the recession's last month |
 
 **Read this before building on it.** The ensemble is a well-calibrated
 recession detector that beats professional forecasters at the current horizon.
 It has **not** been shown to beat the free CFNAI index it partly consumes: ahead
 over the full sample but not significantly, and since 1990 no better at all —
 its whole measured edge comes from before 1990. It is a coincident detector, not
-a forecaster: at twelve months it is at chance, and it missed COVID entirely —
-correctly, since a two-month policy-induced stop is not a business-cycle
-turning point. On equity targets
+a forecaster: at twelve months it is at chance, and it caught COVID only in the
+recession's last month, with no warning beforehand. On equity targets
 under purged cross-validation it shows **no skill on returns or
 drawdown**, and the one volatility candidate is a hypothesis, not a finding. Its defensible value is a well-calibrated recession
 probability, an interpretable decomposition of 75 series into factors that are
@@ -717,11 +716,13 @@ interval says otherwise.
 indistinguishable from chance; the probit, at 0.590, is the better long-horizon
 reader.
 
-**COVID was missed in real time.** The 2020 recession lasted two months; monthly
-macro data published with a lag physically cannot resolve it. A business-cycle
-model *should* miss a policy-induced two-month stop: the DFM, the
+**COVID was caught late in real time.** The ensemble read 7% at the end of
+February 2020 and 8% at the end of March, then 97% at the end of April, the
+recession's last month (68% on the data as first published). It then stayed above
+50% through July, three months after the recession ended. Monthly data published
+with a lag cannot resolve a two-month recession any faster, and the DFM, the
 Markov-switching model and the probit all assume recessions emerge from a
-slowly-evolving latent state, and February 2020 had none of that.
+slowly-evolving latent state, which February 2020 gave no sign of.
 
 **FRED revises history.** The cache now refreshes daily, so each rebuild uses
 FRED's latest revised data for every month, not what was first published. The
